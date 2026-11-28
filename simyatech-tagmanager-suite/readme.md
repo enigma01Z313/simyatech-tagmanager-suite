@@ -55,23 +55,18 @@ Note: a payment gateway that redirects off-site (PayPal Standard) brings the
 visitor back on a **new page load**, so the completion event of such a booking
 carries a new `flow_id`.
 
-## customer_id / user_id
+## user_id
 
-Every push carries the Bookly customer id as `customer_id`, from the moment the
-visitor is known:
+✅ **Since 1.4.0 only `user_id` is sent, and only for a logged-in visitor.** The
+customer linked to the WordPress account is resolved on the server, so
+`user_id` rides on every push of the page, and the tracker also calls
+`gtag('set', 'user_id', …)` when `gtag` is present. A guest gets no identifier
+at all.
 
-* **Logged in** — the customer linked to the WordPress account is resolved on
-  the server, so `customer_id` rides on the very first push of the page. The same
-  value is also sent as `user_id`.
-* **Guest** — nobody is identifiable until the details step has put an email /
-  phone into the Bookly session, so the id is looked up from that step on and
-  then joins every later push. Only `customer_id` is sent: a guest has no account,
-  so there is no `user_id`.
-
-A guest booking for the first time has no Bookly customer record at all until
-Bookly saves the booking, so their `customer_id` appears with
-`bookly_booking_completed` and not before. Pushes made while the visitor is
-still unknown simply carry neither field.
+~~Every push carries the Bookly customer id as `customer_id`, and a guest is
+looked up from the details step on.~~ `customer_id` is no longer pushed, and
+guests are no longer looked up. A booking is still joined to its GA4 session
+server-side, through the events table below, which keeps `customer_id`.
 
 ✅ **The field used to be called `client_id`, and was renamed in 1.2.0.** GA4
 owns that name for its own visitor id — a long decimal string like
@@ -110,6 +105,9 @@ cannot erase what an earlier one stored.
 
 ## Events
 
+The funnel opens with `view_booking_form` (the form appeared), then
+`booking_start` (the first real choice), then the step views.
+
 ### 1. `bookly_step_view` — every time a step renders
 
 ```js
@@ -117,14 +115,23 @@ dataLayer.push({
   flow_id: '…',
   event: 'bookly_step_view',
   step: 'payment',
-  step_index: 4
+  step_index: 3
 });
 ```
 
-Steps and their indexes: `init` 0, `time` 1, `cart` 2, `details` 3,
-`payment` 4, `done` 5. Bookly's *extras* and *repeat* steps are not tracked.
-When Bookly skips the payment step (nothing payable), no payment step view is
-pushed.
+Steps and their indexes (1.4.0): `time` 0, `cart` 1, `details` 2,
+`payment` 3, `done` 4. Bookly's *service*, *extras* and *repeat* steps are not
+tracked. When Bookly skips the payment step (nothing payable), no payment step
+view is pushed.
+
+⚠️ **Changed in 1.4.0:** `init` was removed and every index moved down by one
+(1.3.0 had `init` 0, `time` 1, `cart` 2, `details` 3, `payment` 4, `done` 5).
+GA4 reports and explorations that filter on `step_index` must be updated.
+
+The `time` step is only reported after the visitor's first interaction. On a
+therapist page the form opens on the time screen, which is reported as
+`view_booking_form` instead, so there the step views start at `details` (or
+`cart`). Do not make `time` a required GA4 funnel step.
 
 ✅ **The same step is never pushed twice in a row.** Bookly re-renders the step
 it is already on whenever that markup has to change — a cart line that failed
@@ -135,13 +142,29 @@ again is a real move and is still reported. The tracker also installs its
 listeners only once per page view, so a second copy of the script (a caching or
 optimiser plugin re-emitting it) cannot double the pushes either.
 
-`init` marks the form booting rather than the service step in particular: on a
-therapist page the staff is pre-selected, so Bookly skips the service step and
-boots straight into the time step. Whichever step Bookly renders first counts
-as the boot, so `init` is pushed once per page view on every page carrying the
-form — immediately before that first real step view.
+~~`init` marks the form booting rather than the service step in particular.~~
+Removed in 1.4.0: the form boot is a form impression, not a funnel step, and
+is reported as `view_booking_form`.
 
-### 2. `booking_start` — first time slot click of the flow
+### 2. ✅ `view_booking_form` — the form appeared (new in 1.4.0)
+
+```js
+dataLayer.push({
+  flow_id: '…',
+  event: 'view_booking_form',
+  entry_page: '/team/farzaneh-bidari',
+  therapist: 'farzaneh-bidari',
+  content_language: 'en',
+  booking_source: 'therapist_page'
+});
+```
+
+Fires once per page view, as soon as `.bookly-form` is in the page (at ready,
+or when a script inserts it later). Same fields as `booking_start` below. A
+payment gateway that returns the visitor to a page carrying the form fires it
+again with a new `flow_id`.
+
+### 3. `booking_start` — first real interaction of the flow
 
 ```js
 dataLayer.push({
@@ -149,21 +172,27 @@ dataLayer.push({
   event: 'booking_start',
   entry_page: '/team/farzaneh-bidari',
   therapist: 'farzaneh-bidari',
-  language: 'en',
-  source: 'therapist_page'
+  content_language: 'en',
+  booking_source: 'therapist_page'
 });
 ```
+
+⚠️ **Changed in 1.4.0:** it fires on the first time-slot click or the first
+**Next** click (the appointment page's service screen has no slot), not when
+the form renders. `language` was renamed `content_language` and `source` was
+renamed `booking_source`, so neither can be mistaken for a traffic-source field.
 
 * `entry_page` — current URL without the domain (path + query string).
 * `therapist` — on a therapist single page (`/team/<name>`) the slugified
   therapist name, otherwise empty.
-* `source` — `therapist_page` when the URL is under `team/`,
+* `content_language` — the page's language code.
+* `booking_source` — `therapist_page` when the URL is under `team/`,
   `appointment_page` when the page's **base slug** is `appointment`,
   otherwise `other`.
 
 Fires once per flow, so clicking several slots does not repeat it.
 
-### 3. `bookly_payment_started` — "next" on the payment step
+### 4. `bookly_payment_started` — "next" on the payment step
 
 ```js
 dataLayer.push({
@@ -195,9 +224,10 @@ dataLayer.push({
 Fires once per payment method per flow, so a failed card attempt retried with
 the same method is not counted twice.
 
-### 4. `bookly_booking_completed` — booking saved (done step)
+### 5. `bookly_booking_completed` — booking saved (done step)
 
 ```js
+dataLayer.push({ ecommerce: null });   // clears the previous ecommerce object
 dataLayer.push({
   flow_id: '…',
   event: 'bookly_booking_completed',
@@ -205,26 +235,57 @@ dataLayer.push({
   status: 'approved',
   payment_status: 'completed',
   order_id: '412',
+  transaction_id: '412',
   sessions_in_order: 1,
   subtotal: 39.95,
   order_total: 33,
+  value: 33,
   session_value: 33,
   currency: 'USD',
   service: 'Adults - Decision Making Problems',
-  therapist: 'Farzaneh Bidari',
+  therapist: 'farzaneh-bidari',
   slot_start: '2021-09-07T21:00:00',
   payment_method: 'stripe',
   coupon: '',
-  coupon_discount: 6.95
+  coupon_discount: 6.95,
+  booking_source: 'therapist_page',
+  content_language: 'en',
+  ecommerce: {
+    transaction_id: '412',
+    value: 33,
+    currency: 'USD',
+    coupon: '',
+    items: [{
+      item_id: 'adults---decision-making-problems',
+      item_name: 'Adults - Decision Making Problems',
+      item_category: 'farzaneh-bidari',
+      price: 33,
+      quantity: 1
+    }]
+  }
 });
 ```
+
+✅ **New in 1.4.0:** the `ecommerce` object, for a GTM `purchase` tag set to
+read ecommerce from the data layer. It is attached only to a confirmed booking
+with a transaction id, so a pending booking never creates revenue. There is one
+item per order: `price` is `value / sessions_in_order` and `quantity` is the
+session count, so `price × quantity` equals `value`. An order of several
+different services becomes one item named after all of them. `booking_source`
+and `content_language` are added so purchases can be split the same way as the
+top of the funnel.
+
+GA4 deduplicates `transaction_id` on its `purchase` event only, so the GTM tag
+that fires on this push should send `purchase`.
 
 Read back from the saved order:
 
 | field | source |
 | --- | --- |
 | `booking_id` | id of the first customer appointment in the order |
-| `customer_id` | Bookly customer the order belongs to (also fills in the id for a first-time guest) |
+| `customer_id` | ~~Bookly customer the order belongs to~~ no longer pushed since 1.4.0; still read on the server and stored in the events table |
+| `transaction_id` | `order_id` (the booking id if the order id is ever missing), under GA4's own name |
+| `value` | `order_total`, under GA4's own name |
 | `status` | its Bookly status (`approved`, `pending`, …) |
 | `payment_status` | payment status (`completed`, `pending`, …) |
 | `order_id` | ~~`created_at` of the booking + `|` + customer email~~ ✅ **corrected:** Bookly's own **order id**. The old composite carried the customer's raw email into GA4, which [Google's PII policy](https://support.google.com/analytics/answer/10374426) forbids outright. The order id is numeric, carries no personal data, and groups every session of a multi-session order under one value by itself. The `created_at\|email` key is still kept, in the `order_key` column of the events table, where the reconciliation query needs it. |
@@ -233,7 +294,7 @@ Read back from the saved order:
 | `order_total` | payment total |
 | `session_value` | ~~per-session price stored with the payment, or the total split evenly~~ ✅ **corrected:** always `order_total / sessions_in_order`. The per-item `service_price` Bookly stores with the payment is the service's *list* price, before any coupon, gift card or group discount, so reporting it here inflated revenue by the whole discount (a 0.80 order was reported as 39.95). |
 | `service` | comma-separated service names (deduplicated) |
-| `therapist` | staff full name(s) |
+| `therapist` | ~~staff full name(s)~~ staff name(s) as slugs, the same shape as `booking_start` |
 | `slot_start` | comma-separated session start times, `Y-m-dTH:i:s` |
 | `payment_method` | `stripe` / `paypal` / gateway slug |
 | `coupon` | applied coupon code, empty when none |
@@ -242,9 +303,11 @@ Read back from the saved order:
 Fires once per flow — ✅ and only for a booking that is really booked and paid
 for. See `bookly_booking_pending` below for the rest.
 
-### 5. ✅ `bookly_booking_pending` — done step reached, booking not confirmed
+### 6. ✅ `bookly_booking_pending` — done step reached, booking not confirmed
 
-Same payload as `bookly_booking_completed`, under a different event name:
+Same payload as `bookly_booking_completed`, under a different event name and
+without the `ecommerce` object. It is pushed at most once per page view; if the
+same page later sees the booking confirmed, `bookly_booking_completed` follows.
 
 ```js
 dataLayer.push({
@@ -273,14 +336,23 @@ payable" counts as confirmed rather than pending.
 The two events share their `flow_id` and their `booking_id`, so a booking that
 is pending at the done step and completes later reconciles against itself.
 
+### 7. `bookly_booking_refunded` — dormant helper
+
+`window.STMS.pushRefund({ transaction_id, value, currency, booking_id })`
+pushes this event with an `ecommerce` object. Nothing in the plugin calls it;
+refund tracking is deferred. Call it at most once per refund, with the
+original transaction id.
+
 ## How the data is collected
 
 * **Steps** — Bookly renders every step over `admin-ajax.php`
-  (`bookly_render_service`, `…_time`, `…_cart`, `…_details`, `…_payment`,
-  `…_complete`). A jQuery `ajaxSuccess` observer maps those actions to steps,
-  so the very first render counts too.
-* **Time slot click** — a *capturing* click listener for `button.bookly-hour`.
-  Capture is required because Bookly's own handler stops propagation.
+  (`…_time`, `…_cart`, `…_details`, `…_payment`, `…_complete`). A jQuery
+  `ajaxSuccess` observer maps those actions to steps.
+* **Form view** — `.bookly-form` present at ready, or a `MutationObserver`
+  that waits for it.
+* **First interaction** — *capturing* click listeners for `button.bookly-hour`
+  and `.bookly-js-next-step`. Capture is required because Bookly's own handler
+  stops propagation.
 * **Payment next** — a capturing click listener for
   `.bookly-gateway-buttons .bookly-js-next-step`; the gateway comes from the
   checked `.bookly-js-payment` radio (`data-gateway` first, then its value).
@@ -296,10 +368,10 @@ is pending at the done step and completes later reconciles against itself.
   record an order it holds neither the session nor the token for. A malformed
   client id is dropped rather than stored.
 * **Visitor identity** — a logged-in visitor's customer id comes straight from
-  the localized JS config. For a guest, `wp_ajax_stms_customer` looks the
-  customer up from the caller's own Bookly session (`form_id`) once the details
-  step has run; it only ever reads, since Bookly creates the customer record
-  itself at save time.
+  the localized JS config. ~~For a guest, `wp_ajax_stms_customer` looks the
+  customer up once the details step has run.~~ Since 1.4.0 the tracker no
+  longer calls `wp_ajax_stms_customer`; the endpoint stays so a cached copy of
+  an older script keeps working.
 
 Every endpoint only returns data the caller already owns: the Bookly form id is
 the caller's own session token, and the order token is the unguessable token
