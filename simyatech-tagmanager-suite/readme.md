@@ -19,8 +19,33 @@ Bookly's own entity API.
 ## Install
 
 Copy the `simyatech-tagmanager-suite` folder into `wp-content/plugins/` and
-activate it. There is no settings screen — behaviour is adjusted with the
+activate it. ~~There is no settings screen~~ ✅ Since 1.4.0 the GTM container is
+set under **Tools → Tag Manager Suite**; everything else is adjusted with the
 filters listed at the bottom.
+
+## GTM container (Tools → Tag Manager Suite)
+
+The plugin prints the Google Tag Manager snippet itself: the head script on
+`wp_head` (right after the dataLayer bootstrap) and the `<noscript>` iframe on
+`wp_body_open`. **Remove any other GTM snippet** from the theme or another
+plugin, or every event is sent twice.
+
+The page has two slots, **V4** and **V5**, and a radio button for the active
+one. Each slot holds:
+
+* **Container ID** — `GTM-XXXXXXX`.
+* **gtm_auth / gtm_preview** — optional, both or neither. Fill them in only when
+  the slot is a GTM *environment* (GTM → Admin → Environments → Get snippet);
+  leave them empty to load the container's live published version.
+
+Switching slots only changes which GTM code loads. The data layer always uses
+the 1.4.0 field names, so a container built for 1.3.0 gets empty values for the
+renamed fields. When the active slot has no container ID, no GTM code is
+printed at all.
+
+Only manage_options users see the page. The settings live in one `wp_options`
+row, `stms_settings`; no table is created. Malformed values are refused on save
+and the previous value is kept, so a typo cannot blank a working container.
 
 ## Page markers
 
@@ -399,3 +424,4 @@ force it on with `add_filter( 'stms_debug', '__return_true' );`.
 | `stms_events_table` | ✅ name of the events table, without the WordPress prefix (default `daroon_booking_events`) |
 | `stms_js_config` | adjust the whole JS config object |
 | `stms_debug` | turn console logging on/off |
+| `stms_gtm_container` | ✅ adjust or replace the active GTM container (`container_id`, `gtm_auth`, `gtm_preview`, `slot`); return `null` to print no GTM code |

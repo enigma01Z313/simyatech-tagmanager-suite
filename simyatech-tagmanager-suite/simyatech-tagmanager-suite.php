@@ -2,7 +2,7 @@
 /**
  * Plugin Name: SimyaTech Tag Manager Suite
  * Plugin URI:  https://github.com/enigma01Z313/simyatech-tagmanager-suite
- * Description: Pushes the Bookly booking funnel (step views, booking start, payment started, booking completed) into the Google Tag Manager dataLayer, and marks every page with its slug / English base slug for GTM triggers.
+ * Description: Pushes the Bookly booking funnel (step views, booking start, payment started, booking completed) into the Google Tag Manager dataLayer, and marks every page with its slug / English base slug for GTM triggers. Loads the GTM container chosen under Tools > Tag Manager Suite.
  * Version:     1.4.0
  * Author:      Farzin Ahmadi
  * License:     GPLv3
@@ -25,6 +25,8 @@ require_once STMS_PATH . 'includes/class-stms-bookly-data.php';
 require_once STMS_PATH . 'includes/class-stms-events-store.php';
 require_once STMS_PATH . 'includes/class-stms-ajax.php';
 require_once STMS_PATH . 'includes/class-stms-assets.php';
+require_once STMS_PATH . 'includes/class-stms-settings.php';
+require_once STMS_PATH . 'includes/class-stms-gtm.php';
 require_once STMS_PATH . 'includes/class-stms-plugin.php';
 
 register_activation_hook( __FILE__, array( 'STMS_Events_Store', 'install' ) );
