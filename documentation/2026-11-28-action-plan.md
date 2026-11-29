@@ -46,6 +46,7 @@ The release is **1.4.0**, not 1.3.1. It renames and removes fields that GTM read
 
 - [x] ✅ Set `STMS_VERSION` and the plugin header to `1.4.0` in `simyatech-tagmanager-suite.php`. The enqueue call reads that constant, so it needs no edit.
 - [x] ✅ Update `readme.md`: new `view_booking_form` event, `booking_start` timing, renamed fields, removed `init`, new step indexes, removed `customer_id`, the `ecommerce` object.
+- [x] ✅ Added **Tools → Tag Manager Suite**: V4 / V5 container slots (ID plus optional GTM environment) in one `stms_settings` option, and the plugin prints the active GTM snippet. The switch changes the container only, not the data layer fields.
 
 ## 2. GTM (GTM UI, not this repo)
 
@@ -72,6 +73,8 @@ A dataLayer key is inert until a GTM tag sends it. Publish these in the same win
 ## 3. Deploy (server, outside this repo)
 
 - [ ] Back up the live plugin, then deploy 1.4.0.
+- [ ] Under **Tools → Tag Manager Suite**, enter the v4 and v5 container IDs (plus gtm_auth / gtm_preview only if they are GTM environments), select V5 and save. The plugin now prints the GTM code itself.
+- [ ] In the same minute, remove the existing GTM snippet from the theme or the plugin that injects it. Two snippets send every event twice; none sends nothing. Check the page source shows `gtm.js` exactly once.
 - [ ] Purge LiteSpeed (including combined/minified JS) and Cloudflare.
 - [ ] In an incognito window, confirm `datalayer.js` loads with `?ver=1.4.0`.
 - [ ] Remove the hardcoded `G-J9041X6HDP` tag from the theme or the plugin that injects it.
