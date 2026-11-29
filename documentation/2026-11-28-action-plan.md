@@ -3,7 +3,7 @@
 **Date:** 2026-11-28 (replaces the 2026-11-25 plan for 1.3.1)
 **Compared:** `audit/new/` on `main` at `0c94897`, including the new `12_SCOPE_CONFIRMATION.md`, against plugin 1.3.0.
 **Method:** code review plus a syntax check of the supplied `datalayer.js`. Nothing was run against a live Bookly form. The GTM v5 export was not available.
-**Status:** ready to implement. Every item below is easy: small, contained edits in this repo, or settings changes in GTM and on the server.
+**Status:** ✅ section 1 (plugin code) is done on branch `release/1.4.0`, smoke-tested in a sandbox, not yet on a live Bookly form. Sections 2 to 4 (GTM, deploy, verify) are still to do.
 
 ## Goal and scope
 
@@ -21,31 +21,31 @@ The release is **1.4.0**, not 1.3.1. It renames and removes fields that GTM read
 
 ### 1.1 Adopt from the supplied `datalayer.js`
 
-- [ ] Rename `source` to `booking_source`.
-- [ ] Rename `language` to `content_language` on `booking_start`.
-- [ ] Add `view_booking_form` when the form appears.
-- [ ] Fire `booking_start` on the first time-slot click or first Next click, not on form render. This reverses item 4 of the September production handoff.
-- [ ] Remove the `init` step.
-- [ ] Add the `ecommerce` object, `booking_source` and `content_language` to the purchase push.
-- [ ] Add the `transaction_id` guard (order id, then booking id).
-- [ ] Stop sending `customer_id`. Send `user_id` for logged-in users only.
-- [ ] Let a pending booking be reported again once confirmed on the same page.
-- [ ] Derive `confirmed` from the statuses when the flag is missing.
-- [ ] Keep `window.STMS.pushRefund()` dormant. Nothing calls it this release.
+- [x] ✅ Rename `source` to `booking_source`.
+- [x] ✅ Rename `language` to `content_language` on `booking_start`.
+- [x] ✅ Add `view_booking_form` when the form appears.
+- [x] ✅ Fire `booking_start` on the first time-slot click or first Next click, not on form render. This reverses item 4 of the September production handoff.
+- [x] ✅ Remove the `init` step.
+- [x] ✅ Add the `ecommerce` object, `booking_source` and `content_language` to the purchase push.
+- [x] ✅ Add the `transaction_id` guard (order id, then booking id).
+- [x] ✅ Stop sending `customer_id`. Send `user_id` for logged-in users only.
+- [x] ✅ Let a pending booking be reported again once confirmed on the same page.
+- [x] ✅ Derive `confirmed` from the statuses when the flag is missing.
+- [x] ✅ Keep `window.STMS.pushRefund()` dormant. Nothing calls it this release.
 
 ### 1.2 Fix before release
 
-- [ ] **`money()` can inflate revenue.** It strips commas, so `"150,00"` becomes 15000 and `"1.500,00"` becomes 1.5. The server already sends numbers. Accept plain numeric strings only.
-- [ ] **Remove `booking_value`.** It is calculated from `order_total`, so it repeats that value, sometimes a cent off, and is not needed for the goal.
-- [ ] **Push `{ecommerce: null}` before each ecommerce push.** GTM merges objects, so stale items could otherwise carry over.
-- [ ] **Call `setUserId()` at page load** for visitors already logged in. The supplied file calls it for them only at purchase.
-- [ ] **Drop the guest customer lookup** (`resolveCustomer`). Its result is no longer sent. Keep the `stms_customer` endpoint so nothing breaks while an old cached script is still in use.
-- [ ] Change the file header comment from `v1.3.1` to `1.4.0`.
+- [x] ✅ **`money()` can inflate revenue.** It strips commas, so `"150,00"` becomes 15000 and `"1.500,00"` becomes 1.5. The server already sends numbers. Accept plain numeric strings only.
+- [x] ✅ **Remove `booking_value`.** It is calculated from `order_total`, so it repeats that value, sometimes a cent off, and is not needed for the goal.
+- [x] ✅ **Push `{ecommerce: null}` before each ecommerce push.** GTM merges objects, so stale items could otherwise carry over.
+- [x] ✅ **Call `setUserId()` at page load** for visitors already logged in. The supplied file calls it for them only at purchase.
+- [x] ✅ **Drop the guest customer lookup** (`resolveCustomer`). Its result is no longer sent. Keep the `stms_customer` endpoint so nothing breaks while an old cached script is still in use.
+- [x] ✅ Change the file header comment from `v1.3.1` to `1.4.0`.
 
 ### 1.3 Version and docs
 
-- [ ] Set `STMS_VERSION` and the plugin header to `1.4.0` in `simyatech-tagmanager-suite.php`. The enqueue call reads that constant, so it needs no edit.
-- [ ] Update `readme.md`: new `view_booking_form` event, `booking_start` timing, renamed fields, removed `init`, new step indexes, removed `customer_id`, the `ecommerce` object.
+- [x] ✅ Set `STMS_VERSION` and the plugin header to `1.4.0` in `simyatech-tagmanager-suite.php`. The enqueue call reads that constant, so it needs no edit.
+- [x] ✅ Update `readme.md`: new `view_booking_form` event, `booking_start` timing, renamed fields, removed `init`, new step indexes, removed `customer_id`, the `ecommerce` object.
 
 ## 2. GTM (GTM UI, not this repo)
 
