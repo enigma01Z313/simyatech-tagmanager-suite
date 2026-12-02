@@ -115,8 +115,8 @@ The old `GTM-WJLX5WK` snippet is coming from somewhere else (theme, header plugi
 ## Minor observations
 
 - The tracker is served from `simyatech-tagmanager-suite-1` (with `-1`). Make sure the developer edits/deploys that folder, not a duplicate without `-1`.
-- `STMSData.measurementId` is empty. The tracker falls back to the `_ga` cookie for `ga_client_id`. That works in a normal browser, but setting the measurement ID would make the `gtag('get')` path available and improve server-side reconciliation.
-- Staging console logging is active because the URL contains “staging”. It is noisy but harmless; remove or gate it before production.
+- `STMSData.measurementId` is empty. The tracker falls back to the `_ga` cookie for `ga_client_id`. That works in a normal browser, but setting the measurement ID would make the `gtag('get')` path available and improve server-side reconciliation. — Code half done in 1.4.1: Tools → Tag Manager Suite now has a GA4 measurement ID field. Still to do: enter the ID there on staging and production.
+- Staging console logging is active because the URL contains “staging”. It is noisy but harmless; remove or gate it before production. ✅ Removed in 1.4.1; logging is now only on with `?stms_debug=1`.
 - The old `G-J9041X6HDP` snippet is **commented out** in the page source. It is not firing.
 - `purchase` was not tested end-to-end because that requires a real test booking. The dataLayer path looks correct, but it cannot reach GA4 until a v5 container is loaded on staging.
 
@@ -144,7 +144,7 @@ The old `GTM-WJLX5WK` snippet is coming from somewhere else (theme, header plugi
    - Active version: V5
    - V5 Container ID: the staging container ID
    - Remove the old `GTM-WJLX5WK` snippet from theme/header/Site Kit/WPCode.
-   - Confirm only one `gtm.js` script exists on the page.
+   - Confirm only one `gtm.js` script exists on the page. — Helper added in 1.4.1: open the page with `?stms_debug=1` and the console warns about a second or a wrong container. Removing the old snippet is still a manual step.
 
 4. **Purge caches**
    - LiteSpeed + Cloudflare.

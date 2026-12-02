@@ -43,6 +43,11 @@ the 1.4.0 field names, so a container built for 1.3.0 gets empty values for the
 renamed fields. When the active slot has no container ID, no GTM code is
 printed at all.
 
+✅ **Since 1.4.1** the page also has a **GA4 measurement ID** field (`G-…`).
+It is optional and sends nothing by itself: it only lets the tracker ask
+`gtag` for the GA4 client id instead of reading the `_ga` cookie. The
+`stms_ga_measurement_id` filter still overrides it.
+
 Only manage_options users see the page. The settings live in one `wp_options`
 row, `stms_settings`; no table is created. Malformed values are refused on save
 and the previous value is kept, so a typo cannot blank a working container.
@@ -407,6 +412,12 @@ Bookly itself hands to the browser.
 Add `?stms_debug=1` to a page to log every push to the browser console, or
 force it on with `add_filter( 'stms_debug', '__return_true' );`.
 
+✅ **Since 1.4.1** debug mode also checks the GTM code on the page, a moment
+after it has loaded, and warns in the console when no container is loaded, when
+more than one is, or when the page loads a different container from the one set
+under Tools → Tag Manager Suite. The log that used to run on any URL containing
+"staging" was removed; use `?stms_debug=1` on staging too.
+
 ## Filters
 
 | filter | purpose |
@@ -420,7 +431,7 @@ force it on with `add_filter( 'stms_debug', '__return_true' );`.
 | `stms_gateway_map` | Bookly gateway slug → reported payment method |
 | `stms_flow_state` | adjust the cart snapshot |
 | `stms_order_payload` | adjust the completed-booking payload |
-| `stms_ga_measurement_id` | ✅ GA4 measurement id (`G-…`), so the tracker can ask `gtag` for the client id instead of falling back to the `_ga` cookie |
+| `stms_ga_measurement_id` | ✅ GA4 measurement id (`G-…`), so the tracker can ask `gtag` for the client id instead of falling back to the `_ga` cookie; since 1.4.1 it defaults to the value saved under Tools → Tag Manager Suite |
 | `stms_events_table` | ✅ name of the events table, without the WordPress prefix (default `daroon_booking_events`) |
 | `stms_js_config` | adjust the whole JS config object |
 | `stms_debug` | turn console logging on/off |

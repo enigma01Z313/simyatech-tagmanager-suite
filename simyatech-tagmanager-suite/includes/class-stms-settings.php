@@ -7,6 +7,7 @@ defined( 'ABSPATH' ) || exit;
  * Two slots, v4 and v5, each holding a container id and, optionally, the
  * gtm_auth / gtm_preview pair of a GTM environment. One slot is active at a
  * time, so switching container versions is a radio button, not a deploy.
+ * Since 1.4.1 the page also holds the GA4 measurement id.
  *
  * Everything lives in a single wp_options row (`stms_settings`). Only
  * validated ids and tokens are stored, never raw HTML: the snippet itself is
@@ -39,6 +40,9 @@ class STMS_Settings
             'active' => 'v5',
             'v4' => $slot,
             'v5' => $slot,
+            // GA4 measurement id (G-...). Not tied to a slot: it only lets the
+            // tracker ask gtag for the GA4 client id.
+            'measurement_id' => '',
         );
     }
 
@@ -67,7 +71,31 @@ class STMS_Settings
             }
         }
 
+        if ( isset( $stored['measurement_id'] ) && is_string( $stored['measurement_id'] ) ) {
+            $settings['measurement_id'] = $stored['measurement_id'];
+        }
+
         return $settings;
+    }
+
+    /**
+     * @return string GA4 measurement id, or '' when none is set
+     */
+    public static function measurement_id()
+    {
+        $settings = self::get();
+
+        return $settings['measurement_id'];
+    }
+
+    /**
+     * @return string id of the container being printed, or '' when none is
+     */
+    public static function active_container_id()
+    {
+        $container = self::active_container();
+
+        return ( is_array( $container ) && isset( $container['container_id'] ) ) ? (string) $container['container_id'] : '';
     }
 
     /**
@@ -172,6 +200,19 @@ class STMS_Settings
             }
         }
 
+        $measurement_id = isset( $input['measurement_id'] ) ? strtoupper( trim( sanitize_text_field( (string) $input['measurement_id'] ) ) ) : '';
+
+        if ( $measurement_id === '' || preg_match( '/^G-[A-Z0-9]{4,20}$/', $measurement_id ) ) {
+            $clean['measurement_id'] = $measurement_id;
+        } else {
+            $clean['measurement_id'] = $previous['measurement_id'];
+            add_settings_error(
+                self::OPTION,
+                'stms_measurement_id',
+                __( 'GA4 measurement ID: not saved, it looks like G-XXXXXXXXXX.', 'simyatech-tagmanager-suite' )
+            );
+        }
+
         return $clean;
     }
 
@@ -258,6 +299,17 @@ class STMS_Settings
                         </tr>
                     </table>
                 <?php endforeach; ?>
+
+                <h2><?php esc_html_e( 'GA4', 'simyatech-tagmanager-suite' ) ?></h2>
+                <table class="form-table" role="presentation">
+                    <tr>
+                        <th scope="row"><label for="stms-measurement-id"><?php esc_html_e( 'GA4 measurement ID', 'simyatech-tagmanager-suite' ) ?></label></th>
+                        <td>
+                            <input type="text" class="regular-text code" id="stms-measurement-id" name="<?php echo esc_attr( self::OPTION ) ?>[measurement_id]" value="<?php echo esc_attr( $settings['measurement_id'] ) ?>" placeholder="G-XXXXXXXXXX"/>
+                            <p class="description"><?php esc_html_e( 'Optional. The GA4 stream the active container sends to. With it the tracker asks gtag for the GA4 client id; without it the id is read from the _ga cookie. It does not send anything to GA4 by itself: that is the GTM container\'s job.', 'simyatech-tagmanager-suite' ) ?></p>
+                        </td>
+                    </tr>
+                </table>
 
                 <?php submit_button(); ?>
             </form>

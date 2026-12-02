@@ -5,6 +5,12 @@
  * Bookly is never modified: every step is observed through the public AJAX
  * actions it already fires, and through its rendered markup.
  *
+ * 1.4.1 changes
+ * - The console log that ran on any URL containing "staging" is gone; use
+ *   ?stms_debug=1 instead.
+ * - In debug mode the console warns when the page loads a GTM container other
+ *   than the one set under Tools > Tag Manager Suite, or more than one.
+ *
  * 1.4.0 changes
  * - `source` renamed to `booking_source` so it can never be mistaken for a
  *   traffic-source / campaign field by a tag or by GA4.
@@ -291,12 +297,6 @@
 
     function push(payload) {
         withIdentity(payload);
-
-        var url = window.location.href;
-        if (url.includes('staging')) {
-            console.log('%c ------------', 'color: red; font-size: 40px');
-            console.log(payload);
-        }
 
         // GTM merges every push into one data model, so an ecommerce object
         // left by an earlier push would leak its items into this one.
@@ -803,5 +803,44 @@
         var gateway = String($radio.data('gateway') || $radio.val() || '');
 
         return GATEWAY_MAP[gateway] || gateway;
+    }
+
+    // ---------------------------------------------------------- GTM check
+
+    /**
+     * Debug only. A second GTM snippet (theme, header plugin, Site Kit) sends
+     * every event twice, and a wrong one sends them to a container that has no
+     * tags for them. Both are invisible in the dataLayer, so say it out loud.
+     */
+    function checkContainers() {
+        var expected = String(cfg.containerId || ''),
+            loaded = [];
+
+        $('script[src*="googletagmanager.com/gtm.js"]').each(function () {
+            var match = String(this.src).match(/[?&]id=(GTM-[A-Z0-9]+)/);
+
+            if (match && loaded.indexOf(match[1]) === -1) {
+                loaded.push(match[1]);
+            }
+        });
+
+        if (!loaded.length) {
+            window.console.warn('[SimyaTech TMS] No GTM container is loaded on this page.');
+        } else if (loaded.length > 1) {
+            window.console.warn('[SimyaTech TMS] More than one GTM container is loaded: ' + loaded.join(', ') + '. Remove every snippet this plugin did not print.');
+        }
+
+        if (expected === '') {
+            window.console.warn('[SimyaTech TMS] No container id is set under Tools > Tag Manager Suite.');
+        } else if (loaded.length && loaded.indexOf(expected) === -1) {
+            window.console.warn('[SimyaTech TMS] Expected ' + expected + ' but the page loads ' + loaded.join(', ') + '.');
+        }
+    }
+
+    if (cfg.debug && window.console && window.console.warn) {
+        // GTM adds its script asynchronously, so look once everything loaded.
+        $(window).on('load', function () {
+            window.setTimeout(checkContainers, 1500);
+        });
     }
 })(jQuery, window, document);
