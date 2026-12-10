@@ -5,6 +5,11 @@
  * Bookly is never modified: every step is observed through the public AJAX
  * actions it already fires, and through its rendered markup.
  *
+ * 1.4.2 changes
+ * - The debug-mode GTM check also warns when the same container is loaded
+ *   more than once (a theme snippet next to the one this plugin prints).
+ *   Before, two snippets with the same id counted as one.
+ *
  * 1.4.1 changes
  * - The console log that ran on any URL containing "staging" is gone; use
  *   ?stms_debug=1 instead.
@@ -814,12 +819,21 @@
      */
     function checkContainers() {
         var expected = String(cfg.containerId || ''),
-            loaded = [];
+            loaded = [],
+            counts = {};
 
         $('script[src*="googletagmanager.com/gtm.js"]').each(function () {
             var match = String(this.src).match(/[?&]id=(GTM-[A-Z0-9]+)/);
 
-            if (match && loaded.indexOf(match[1]) === -1) {
+            if (!match) {
+                return;
+            }
+
+            // Every snippet adds its own script tag, so the same id seen twice
+            // is the same container loaded twice.
+            counts[match[1]] = (counts[match[1]] || 0) + 1;
+
+            if (loaded.indexOf(match[1]) === -1) {
                 loaded.push(match[1]);
             }
         });
@@ -829,6 +843,12 @@
         } else if (loaded.length > 1) {
             window.console.warn('[SimyaTech TMS] More than one GTM container is loaded: ' + loaded.join(', ') + '. Remove every snippet this plugin did not print.');
         }
+
+        loaded.forEach(function (id) {
+            if (counts[id] > 1) {
+                window.console.warn('[SimyaTech TMS] ' + id + ' is loaded ' + counts[id] + ' times, so every event is sent ' + counts[id] + ' times. Remove every snippet this plugin did not print.');
+            }
+        });
 
         if (expected === '') {
             window.console.warn('[SimyaTech TMS] No container id is set under Tools > Tag Manager Suite.');

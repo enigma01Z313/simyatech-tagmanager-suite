@@ -418,6 +418,10 @@ more than one is, or when the page loads a different container from the one set
 under Tools → Tag Manager Suite. The log that used to run on any URL containing
 "staging" was removed; use `?stms_debug=1` on staging too.
 
+✅ **Since 1.4.2** the same check also warns when one container is loaded more
+than once, for example a theme snippet next to the one this plugin prints.
+Before, two snippets with the same id counted as one and nothing was said.
+
 ## Filters
 
 | filter | purpose |
