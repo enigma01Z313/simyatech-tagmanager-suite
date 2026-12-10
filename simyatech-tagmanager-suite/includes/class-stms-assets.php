@@ -60,7 +60,11 @@ class STMS_Assets
             // GA4 measurement id, so the tracker can ask gtag for the real GA4
             // client id. Left empty it falls back to reading the _ga cookie,
             // which carries the same value.
-            'measurementId' => (string) apply_filters( 'stms_ga_measurement_id', '' ),
+            // Set under Tools > Tag Manager Suite; the filter still wins.
+            'measurementId' => (string) apply_filters( 'stms_ga_measurement_id', STMS_Settings::measurement_id() ),
+            // The container this plugin prints, so debug mode can warn when
+            // the page loads a different or a second one.
+            'containerId' => STMS_Settings::active_container_id(),
             // URL segment that marks a therapist single page: /team/<name>
             'therapistSegment' => apply_filters( 'stms_therapist_path_segment', 'team' ),
             // base slug of the generic booking page

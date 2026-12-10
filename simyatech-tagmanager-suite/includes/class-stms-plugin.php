@@ -35,6 +35,8 @@ class STMS_Plugin
         STMS_Assets::init();
         STMS_Ajax::init();
         STMS_Events_Store::init();
+        STMS_Settings::init();
+        STMS_Gtm::init();
     }
 
     /**

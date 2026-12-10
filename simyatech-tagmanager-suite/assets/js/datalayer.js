@@ -4,6 +4,27 @@
  * Watches the Bookly booking form and pushes the funnel into the GTM dataLayer.
  * Bookly is never modified: every step is observed through the public AJAX
  * actions it already fires, and through its rendered markup.
+ *
+ * 1.4.1 changes
+ * - The console log that ran on any URL containing "staging" is gone; use
+ *   ?stms_debug=1 instead.
+ * - In debug mode the console warns when the page loads a GTM container other
+ *   than the one set under Tools > Tag Manager Suite, or more than one.
+ *
+ * 1.4.0 changes
+ * - `source` renamed to `booking_source` so it can never be mistaken for a
+ *   traffic-source / campaign field by a tag or by GA4.
+ * - New `view_booking_form` event fired when the Bookly form appears.
+ * - `booking_start` now fires on the first real interaction (time-slot click
+ *   or first Next click), not on form render.
+ * - `init` removed from the step list; `bookly_step_view` only reports real
+ *   Bookly steps.
+ * - `purchase` now pushes an `ecommerce` object with items, a guaranteed
+ *   transaction id, value, currency and coupon.
+ * - `customer_id` is no longer pushed to the dataLayer; logged-in users get
+ *   `user_id` on every push and via gtag('set'), and the server keeps the
+ *   client-id join. Guests are no longer looked up.
+ * - Added `window.STMS.pushRefund()` for cancellation/refund pages.
  */
 (function ($, window, document) {
     'use strict';
@@ -51,12 +72,14 @@
 
     // ----------------------------------------------------------------- steps
 
-    var STEPS = ['init', 'time', 'cart', 'details', 'payment', 'done'];
+    // `init` is deliberately absent: it is the form boot, not a funnel step.
+    // `service` is also absent: on the appointment page it is the first screen
+    // of the form, and it is captured by view_booking_form instead.
+    var STEPS = ['time', 'cart', 'details', 'payment', 'done'];
 
     // Bookly AJAX action -> tracked step. Its extras / repeat / next-time
     // actions are deliberately absent: they are not part of this funnel.
     var STEP_BY_ACTION = {
-        bookly_render_service: 'init',
         bookly_render_time: 'time',
         bookly_render_cart: 'cart',
         bookly_render_details: 'details',
@@ -157,61 +180,50 @@
     // ------------------------------------------------------------- identity
 
     /**
-     * The Bookly customer behind this flow. A logged-in visitor is known from
-     * the very first push; a guest only becomes identifiable once the details
-     * step has handed Bookly an email / phone, so the id is looked up from
-     * that step on and then rides along on every later push.
+     * The Bookly customer behind this flow. Only a logged-in visitor is ever
+     * identified to GA4, as user_id, and that visitor is known from the very
+     * first push through the localized config.
+     *
+     * We intentionally do NOT push customer_id to GA4. The server-side
+     * stms_record_event table already stores the GA4 client id, so the booking
+     * can be joined there without exposing a customer identifier as an event
+     * parameter. A guest therefore needs no lookup: nothing about a guest is
+     * sent. The stms_customer endpoint stays on the server so a cached copy of
+     * an older script keeps working.
      */
     var identity = {
         customerId: String(cfg.customerId || ''),
         loggedIn: !!cfg.loggedIn
     };
 
-    var customerLookup = null;
-
-    function resolveCustomer(formId) {
-        if (identity.customerId !== '' || customerLookup) {
+    /**
+     * Sets GA4's user_id for every hit after this point. This is the correct
+     * place for a Bookly customer id: user_id is a user property, not an
+     * event parameter, and it must only be sent for authenticated users.
+     */
+    function setUserId(id, loggedIn) {
+        if (!loggedIn || !id || typeof window.gtag !== 'function') {
             return;
         }
 
-        customerLookup = $.post(cfg.ajaxurl, {
-            action: 'stms_customer',
-            nonce: cfg.nonce,
-            form_id: formId || ''
-        }).done(function (response) {
-            var data = response && response.success ? response.data : null;
-
-            if (data) {
-                identity.customerId = data.customer_id ? String(data.customer_id) : '';
-                identity.loggedIn = !!data.logged_in;
-            }
-            // Nobody matched yet -- let a later step try again.
-            if (identity.customerId === '') {
-                customerLookup = null;
-            }
-        }).fail(function () {
-            customerLookup = null;
-        });
+        try {
+            window.gtag('set', 'user_id', String(id));
+        } catch (e) {
+            // never let identity work break a booking
+        }
     }
 
-    /**
-     * customer_id is the Bookly customer id. It is deliberately not called
-     * client_id: GA4 owns that name for its own visitor id, and sending a
-     * Bookly id under it would shadow the real one wherever the two meet.
-     * For a logged-in visitor it doubles as user_id; a guest has no account,
-     * so only customer_id is sent.
-     */
     function withIdentity(payload) {
-        if (identity.customerId !== '') {
-            payload.customer_id = identity.customerId;
-
-            if (identity.loggedIn) {
-                payload.user_id = identity.customerId;
-            }
+        if (identity.customerId !== '' && identity.loggedIn) {
+            payload.user_id = identity.customerId;
         }
 
         return payload;
     }
+
+    // A logged-in visitor is known now, not only at purchase. gtag may not be
+    // defined yet; the user_id on every push covers that case.
+    setUserId(identity.customerId, identity.loggedIn);
 
     // ----------------------------------------------------------- GA4 client
 
@@ -286,12 +298,12 @@
     function push(payload) {
         withIdentity(payload);
 
-        const url = window.location.href;
-        if (url.includes("staging")) {
-            console.log('%c ------------', 'color: red; font-size: 40px');
-            console.log(payload);
+        // GTM merges every push into one data model, so an ecommerce object
+        // left by an earlier push would leak its items into this one.
+        if (payload.ecommerce) {
+            window.dataLayer.push({ ecommerce: null });
         }
-        
+
         window.dataLayer.push(payload);
 
         if (cfg.debug && window.console && window.console.log) {
@@ -299,54 +311,47 @@
         }
     }
 
-    /** Amounts always ride as numbers, never as null or a missing key. */
+    /**
+     * Amounts always ride as numbers. The server sends numbers; a plain
+     * numeric string ("150.00") is accepted too. Anything locale-formatted is
+     * refused rather than guessed at: stripping separators would read
+     * "150,00" as 15000 and "1.500,00" as 1.5.
+     */
     function money(value) {
-        return typeof value === 'number' ? value : 0;
+        if (typeof value === 'number') {
+            return isFinite(value) ? value : 0;
+        }
+
+        var text = String(value == null ? '' : value).replace(/^\s+|\s+$/g, '');
+
+        return /^-?\d+(\.\d+)?$/.test(text) ? parseFloat(text) : 0;
     }
 
-    var initSent = false,
-        lastStep = '';
+    function normalizeCurrency(value) {
+        var currency = String(value || 'USD').toUpperCase();
 
-    function pushStepView(step) {
-        var index = STEPS.indexOf(step);
+        return /^[A-Z]{3}$/.test(currency) ? currency : 'USD';
+    }
 
-        if (index === -1) {
+    // ------------------------------------------------------- form / funnel
+
+    var formViewSent = false;
+
+    function pushViewBookingForm() {
+        if (formViewSent) {
             return;
         }
+        formViewSent = true;
 
-        // booking_start opens the funnel, so it cannot come out after the
-        // first step view. Form detection below normally sends it before any
-        // of this runs; this is the guarantee for the case where a step view
-        // is the first thing that happens - a form rendered by a script we
-        // never saw, or one that was already on the page before we loaded.
-        // The push itself is idempotent, so asking twice costs nothing.
-        pushBookingStart();
-
-        // Bookly re-renders the step it is already on whenever that markup has
-        // to change -- a cart line that failed to save, a declined card, a
-        // gateway switch -- and each of those renders is another AJAX success.
-        // Only a move to a different step is a step view, so the same step is
-        // never reported twice in a row.
-        if (step === lastStep) {
-            return;
-        }
-
-        // The form boots once per page view, so init is reported once even
-        // when more than one signal sees that boot.
-        if (step === 'init') {
-            if (initSent) {
-                return;
-            }
-            initSent = true;
-        }
-
-        lastStep = step;
+        var meta = pageMeta();
 
         push({
             flow_id: flowId,
-            event: 'bookly_step_view',
-            step: step,
-            step_index: index
+            event: 'view_booking_form',
+            entry_page: entryPage(),
+            therapist: therapistFromUrl(),
+            content_language: meta.language,
+            booking_source: bookingSource(meta)
         });
     }
 
@@ -365,8 +370,45 @@
             event: 'booking_start',
             entry_page: entryPage(),
             therapist: therapistFromUrl(),
-            language: meta.language,
-            source: bookingSource(meta)
+            content_language: meta.language,
+            booking_source: bookingSource(meta)
+        });
+    }
+
+    var lastStep = '';
+    var hasInteracted = false;
+
+    function pushStepView(step) {
+        var index = STEPS.indexOf(step);
+
+        // On therapist pages Bookly renders the time step as soon as the form
+        // appears. That is a form impression, not a funnel step. Wait for the
+        // first real click before reporting the time step; view_booking_form
+        // already covers the impression.
+        if (step === 'time' && !hasInteracted) {
+            return;
+        }
+
+        if (index === -1) {
+            return;
+        }
+
+        // Bookly re-renders the step it is already on whenever that markup has
+        // to change -- a cart line that failed to save, a declined card, a
+        // gateway switch -- and each of those renders is another AJAX success.
+        // Only a move to a different step is a step view, so the same step is
+        // never reported twice in a row.
+        if (step === lastStep) {
+            return;
+        }
+
+        lastStep = step;
+
+        push({
+            flow_id: flowId,
+            event: 'bookly_step_view',
+            step: step,
+            step_index: index
         });
     }
 
@@ -391,15 +433,16 @@
                 payment_method: method,
                 subtotal: money(state.subtotal),
                 total: money(state.total),
-                currency: state.currency || '',
+                currency: normalizeCurrency(state.currency),
                 coupon: state.coupon || '',
                 coupon_discount: money(state.coupon_discount),
-                sessions: state.sessions || 0
+                sessions: Number(state.sessions) || 0
             });
         });
     }
 
     var bookingResultSent = false;
+    var bookingPendingSent = false;
 
     function pushBookingResult(formId, orderToken) {
         if (bookingResultSent) {
@@ -419,47 +462,139 @@
             }
 
             var data = response.data;
+            var meta = pageMeta();
+            var sessions = Number(data.sessions_in_order) || 1;
+            var value = money(data.order_total);
+            var sessionValue = money(data.session_value);
+            var currency = normalizeCurrency(data.currency);
+            var transactionId = String(data.order_id || data.booking_id || '').replace(/^\s+|\s+$/g, '');
+            // stms_order_data returns pending orders as well as confirmed ones,
+            // and decides which is which in its `confirmed` flag
+            // (STMS_Bookly_Data::is_confirmed, which also counts free orders).
+            // The status check is only a fallback for a server that omits it.
+            var confirmed;
+            if (typeof data.confirmed === 'boolean') {
+                confirmed = data.confirmed;
+            } else {
+                var serverStatus = String(data.status || '').toLowerCase();
+                var serverPaymentStatus = String(data.payment_status || '').toLowerCase();
+                confirmed = serverStatus === 'approved'
+                    && (serverPaymentStatus === 'completed' || serverPaymentStatus === 'paid');
+            }
+
+            // A pending booking may later be confirmed on the same done page
+            // (gateway return, retry, bank transfer). Allow that confirmed
+            // render through, but never push the pending event twice.
+            if (!confirmed) {
+                if (bookingPendingSent) {
+                    bookingResultSent = false;
+                    return;
+                }
+                bookingPendingSent = true;
+                bookingResultSent = false;
+            }
 
             // The saved order names its customer, so this event and every push
             // after it carry the id even when nothing resolved it earlier.
             if (data.customer_id) {
                 identity.customerId = String(data.customer_id);
             }
+            setUserId(identity.customerId, identity.loggedIn);
 
             // The done step is reached by a booking still waiting on its
             // gateway just as much as by a paid one, so the server decides
             // which of the two this is.
-            var eventName = data.confirmed ? 'bookly_booking_completed' : 'bookly_booking_pending';
+            var eventName = confirmed ? 'bookly_booking_completed' : 'bookly_booking_pending';
 
-            push({
+            var payload = {
                 flow_id: flowId,
                 event: eventName,
                 booking_id: data.booking_id,
                 status: data.status,
                 payment_status: data.payment_status,
                 order_id: data.order_id,
-                // GA4 knows this id as transaction_id and the money as value,
-                // so the tag maps both without renaming anything by hand.
-                transaction_id: data.order_id,
-                sessions_in_order: data.sessions_in_order,
-                subtotal: data.subtotal,
-                order_total: data.order_total,
-                value: data.order_total,
-                session_value: data.session_value,
-                currency: data.currency,
+                transaction_id: transactionId,
+                sessions_in_order: sessions,
+                subtotal: money(data.subtotal),
+                order_total: value,
+                // GA4 knows this as the revenue for purchase.
+                value: value,
+                session_value: sessionValue,
+                currency: currency,
                 service: data.service,
                 therapist: data.therapist,
                 slot_start: data.slot_start,
                 payment_method: data.payment_method,
                 coupon: data.coupon,
-                coupon_discount: data.coupon_discount
-            });
+                coupon_discount: money(data.coupon_discount),
+                booking_source: bookingSource(meta),
+                content_language: meta.language
+            };
+
+            // GA4 purchase ecommerce object. The GTM purchase tag is set to
+            // "Data Layer" ecommerce, so this is what produces items, revenue
+            // and the transaction id. Only attach it to confirmed bookings:
+            // pending bookings must not create revenue.
+            if (confirmed && transactionId !== '') {
+                payload.ecommerce = {
+                    transaction_id: transactionId,
+                    value: value,
+                    currency: currency,
+                    coupon: data.coupon || '',
+                    items: [{
+                        item_id: slugify(data.service || 'therapy-session') || 'therapy-session',
+                        item_name: data.service || 'Therapy session',
+                        item_category: data.therapist || 'unknown',
+                        price: sessions > 0 ? value / sessions : value,
+                        quantity: sessions
+                    }]
+                };
+            }
+
+            push(payload);
 
             recordEvent(eventName, formId, orderToken);
         }).fail(function () {
             bookingResultSent = false;
         });
     }
+
+    /**
+     * Public helper for cancellation/refund pages or any custom code that can
+     * run after a refund is recorded. It must be called exactly once per
+     * refund, with the ORIGINAL transaction id.
+     *
+     * For admin-side refunds that never touch the browser, use the GA4
+     * Measurement Protocol instead (see 03_DEVELOPER_HANDOFF.md).
+     */
+    function pushRefund(data) {
+        data = data || {};
+
+        var transactionId = String(data.transaction_id || data.order_id || '').replace(/^\s+|\s+$/g, '');
+        var value = money(data.value != null ? data.value : data.order_total);
+        var currency = normalizeCurrency(data.currency);
+
+        if (transactionId === '' || value <= 0) {
+            return;
+        }
+
+        push({
+            flow_id: flowId,
+            event: 'bookly_booking_refunded',
+            transaction_id: transactionId,
+            value: value,
+            currency: currency,
+            booking_id: data.booking_id || '',
+            ecommerce: {
+                transaction_id: transactionId,
+                value: value,
+                currency: currency
+            }
+        });
+    }
+
+    window.STMS = window.STMS || {};
+    window.STMS.pushRefund = pushRefund;
 
     // --------------------------------------------------------- cart snapshot
 
@@ -492,20 +627,14 @@
     // ------------------------------------------------------------ observers
 
     /**
-     * booking_start belongs to the form appearing, not to the visitor doing
-     * something with it. It used to wait for a time slot to be clicked, which
-     * is two step views too late: init and time had both been reported by
-     * then, so anything reading it as the entry step of an ordered funnel saw
-     * the funnel begin in the middle.
-     *
-     * The form comes from a shortcode, so it is either in the markup at ready
-     * or inserted later by a script. Both are watched, and the observer drops
-     * off as soon as it has seen one. The slot click stays as a backstop and
-     * costs nothing, because the push happens once however often it is asked.
+     * view_booking_form belongs to the form appearing, not to the visitor
+     * doing something with it. The form comes from a shortcode, so it is either
+     * in the markup at ready or inserted later by a script. Both are watched,
+     * and the observer drops off as soon as it has seen one.
      */
     function watchForBooklyForm() {
         if ($('.bookly-form').length) {
-            pushBookingStart();
+            pushViewBookingForm();
 
             return;
         }
@@ -520,7 +649,7 @@
             }
 
             observer.disconnect();
-            pushBookingStart();
+            pushViewBookingForm();
         });
 
         observer.observe(document.documentElement, { childList: true, subtree: true });
@@ -544,42 +673,29 @@
             response = xhr.responseJSON,
             step = STEP_BY_ACTION[action];
 
-        /**
-         * A therapist page pre-selects the staff, so Bookly skips the service
-         * step and bookly_render_service never fires there. Whichever step it
-         * renders first is the moment the form is up, and that is the init.
-         */
-        if (action.indexOf('bookly_render_') === 0 && response && response.success !== false) {
-            pushStepView('init');
-        }
-
-        if (step) {
-            if (!response || response.success === false) {
-                return;
-            }
-            // Bookly skips the payment step when nothing is payable.
-            if (step === 'payment' && response.disabled) {
-                return;
-            }
-
-            pushStepView(step);
-
-            // From the details step on, Bookly knows who a guest is.
-            if (step === 'details' || step === 'payment' || step === 'done') {
-                resolveCustomer(formId);
-            }
-
-            if (step === 'payment') {
+        if (!step) {
+            if ($.inArray(action, REFRESH_ACTIONS) !== -1) {
                 refreshState(formId);
-            } else if (step === 'done') {
-                pushBookingResult(formId, response.bookly_order);
             }
 
             return;
         }
 
-        if ($.inArray(action, REFRESH_ACTIONS) !== -1) {
+        if (!response || response.success === false) {
+            return;
+        }
+
+        // Bookly skips the payment step when nothing is payable.
+        if (step === 'payment' && response.disabled) {
+            return;
+        }
+
+        pushStepView(step);
+
+        if (step === 'payment') {
             refreshState(formId);
+        } else if (step === 'done') {
+            pushBookingResult(formId, response.bookly_order);
         }
     });
 
@@ -646,6 +762,20 @@
         var $slot = $(event.target).closest('button.bookly-hour');
 
         if ($slot.length && !$slot.prop('disabled')) {
+            hasInteracted = true;
+            pushBookingStart();
+        }
+    }, true);
+
+    /**
+     * Fallback for the appointment page: the service step has no time slot to
+     * click, so the first Next click is the first real booking interaction.
+     */
+    document.addEventListener('click', function (event) {
+        var $next = $(event.target).closest('.bookly-js-next-step');
+
+        if ($next.length && !$next.prop('disabled')) {
+            hasInteracted = true;
             pushBookingStart();
         }
     }, true);
@@ -673,5 +803,44 @@
         var gateway = String($radio.data('gateway') || $radio.val() || '');
 
         return GATEWAY_MAP[gateway] || gateway;
+    }
+
+    // ---------------------------------------------------------- GTM check
+
+    /**
+     * Debug only. A second GTM snippet (theme, header plugin, Site Kit) sends
+     * every event twice, and a wrong one sends them to a container that has no
+     * tags for them. Both are invisible in the dataLayer, so say it out loud.
+     */
+    function checkContainers() {
+        var expected = String(cfg.containerId || ''),
+            loaded = [];
+
+        $('script[src*="googletagmanager.com/gtm.js"]').each(function () {
+            var match = String(this.src).match(/[?&]id=(GTM-[A-Z0-9]+)/);
+
+            if (match && loaded.indexOf(match[1]) === -1) {
+                loaded.push(match[1]);
+            }
+        });
+
+        if (!loaded.length) {
+            window.console.warn('[SimyaTech TMS] No GTM container is loaded on this page.');
+        } else if (loaded.length > 1) {
+            window.console.warn('[SimyaTech TMS] More than one GTM container is loaded: ' + loaded.join(', ') + '. Remove every snippet this plugin did not print.');
+        }
+
+        if (expected === '') {
+            window.console.warn('[SimyaTech TMS] No container id is set under Tools > Tag Manager Suite.');
+        } else if (loaded.length && loaded.indexOf(expected) === -1) {
+            window.console.warn('[SimyaTech TMS] Expected ' + expected + ' but the page loads ' + loaded.join(', ') + '.');
+        }
+    }
+
+    if (cfg.debug && window.console && window.console.warn) {
+        // GTM adds its script asynchronously, so look once everything loaded.
+        $(window).on('load', function () {
+            window.setTimeout(checkContainers, 1500);
+        });
     }
 })(jQuery, window, document);
